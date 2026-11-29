@@ -1,7 +1,7 @@
-from datetime import timezone
-from typing import Annotated
+from datetime import datetime, timedelta, timezone
+from typing import Annotated, Optional
 
-from pydantic import AwareDatetime, AfterValidator, BaseModel, Field
+from pydantic import AwareDatetime, AfterValidator, BaseModel, Field, model_validator
 
 
 def hour_bucket(value):
@@ -11,8 +11,16 @@ def hour_bucket(value):
     return date
 
 
+def aware(value):
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("时间需带时区")
+    return value
+
+
 Code = Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9-]{1,19}$")]
 Hour = Annotated[AwareDatetime, AfterValidator(hour_bucket)]
+Stamp = Annotated[AwareDatetime, AfterValidator(aware)]
+Note = Annotated[Optional[str], Field(default=None, max_length=200)]
 
 
 class CircuitForm(BaseModel):
@@ -39,3 +47,29 @@ class DispatchForm(DispatchAdjustment):
     code: Code
     circuit_code: Code
     title: str = Field(min_length=2, max_length=100)
+
+
+class ShutdownForm(BaseModel):
+    circuit_code: Code
+    stopped_at: Stamp
+    note: Note = None
+
+
+class RetestForm(BaseModel):
+    shutdown_id: int = Field(gt=0)
+    tested_at: Stamp
+    passed: bool
+    note: Note = None
+
+    @model_validator(mode="after")
+    def _clock_sane(self):
+        if self.tested_at > datetime.now(timezone.utc) + timedelta(minutes=5):
+            raise ValueError("复测时间不能晚于当前时间")
+        return self
+
+
+class ReopenForm(BaseModel):
+    circuit_code: Code
+    # 可选补报的实际开阀时刻；为空表示按当下确认复开。
+    opened_at: Optional[Stamp] = None
+    note: Note = None

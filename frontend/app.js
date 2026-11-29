@@ -2,6 +2,7 @@ import { circuits } from "./aeration/circuits.js";
 import { history } from "./aeration/history.js";
 import { dispatch } from "./aeration/dispatch.js";
 import { opening } from "./aeration/opening.js";
+import { recovery } from "./aeration/recovery.js";
 
 export default {
   title: "复埠 · 气泡幕供气",
@@ -11,5 +12,6 @@ export default {
     {id: "history", title: "时序仪表", render: history},
     {id: "dispatch", title: "演示调度", render: dispatch},
     {id: "opening", title: "班前卡", render: opening},
+    {id: "recovery", title: "复位登记", render: recovery},
   ],
 };

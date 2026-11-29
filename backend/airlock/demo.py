@@ -60,7 +60,58 @@ def seed(db):
                 """INSERT INTO dispatched_hours(dispatch_code,hour,revision,reserved_lpm)
                    VALUES ('SHIFT-24',%s,96,70)""", (historic,),
             )
+    _seed_recovery(db)
     return {
         key: db.one(f"SELECT COUNT(*) AS n FROM {key}")["n"]
-        for key in ("air_circuits", "pressure_log", "flow_fits", "flow_forecast", "dispatches", "dispatched_hours")
+        for key in ("air_circuits", "pressure_log", "flow_fits", "flow_forecast", "dispatches",
+                    "dispatched_hours", "valve_shutdowns", "recovery_retests",
+                    "reopen_permits", "valve_reopenings")
     }
+
+
+def _seed_recovery(db):
+    """B3 历史停阀-复测样本：含一次未通过，经验九成恢复约 30 分钟；另留一次待复位的停阀。"""
+    if db.one("SELECT 1 AS hit FROM valve_shutdowns WHERE circuit_code = 'B3' LIMIT 1"):
+        return
+    # 六次已闭环的历史停阀，复测等待（分钟）与结果；唯一一次失败同样计入估计。
+    history = [
+        (datetime(2026, 11, 18, 9, 0, tzinfo=LOCAL), [(10, True), (20, True), (30, True)]),
+        (datetime(2026, 11, 19, 9, 0, tzinfo=LOCAL), [(15, False), (30, True)]),
+        (datetime(2026, 11, 20, 9, 0, tzinfo=LOCAL), [(20, True), (35, True)]),
+        (datetime(2026, 11, 21, 9, 0, tzinfo=LOCAL), [(10, True), (25, True)]),
+        (datetime(2026, 11, 22, 9, 0, tzinfo=LOCAL), [(25, True)]),
+        (datetime(2026, 11, 23, 9, 0, tzinfo=LOCAL), [(20, True), (30, True)]),
+    ]
+    for stopped, retests in history:
+        row = db.one(
+            """INSERT INTO valve_shutdowns(circuit_code, stopped_at, recorded_by, note)
+               VALUES ('B3',%s,'seed@demo.test','历史演示停阀') RETURNING id""",
+            (stopped,),
+        )
+        for waited, passed in retests:
+            db.execute(
+                """INSERT INTO recovery_retests(shutdown_id, circuit_code, tested_at, passed, recorded_by, note)
+                   VALUES (%s,'B3',%s,%s,'seed@demo.test','历史复测')""",
+                (row["id"], stopped + timedelta(minutes=waited), passed),
+            )
+        # 历史停阀均已复开闭环，许可留底为已使用。
+        last_wait = max(waited for waited, _ in retests)
+        db.execute(
+            """INSERT INTO reopen_permits(shutdown_id, circuit_code, status, basis, used_at)
+               VALUES (%s,'B3','used','retest',%s)""",
+            (row["id"], stopped + timedelta(minutes=last_wait)),
+        )
+        db.execute(
+            """INSERT INTO valve_reopenings(circuit_code, shutdown_id, permit_shutdown_id,
+                   opened_at, backfilled, confirmed_by, note)
+               VALUES ('B3',%s,%s,%s,FALSE,'seed@demo.test','历史复开')""",
+            (row["id"], row["id"], stopped + timedelta(minutes=last_wait)),
+        )
+    # 最近一次停阀取当前时刻前 5 分钟：经验等待是 30 分钟，班前卡初始处于「等待中」，
+    # 操作员登记一次通过复测、或等够 30 分钟后才放行。
+    current = datetime.now(LOCAL) - timedelta(minutes=5)
+    db.execute(
+        """INSERT INTO valve_shutdowns(circuit_code, stopped_at, recorded_by, note)
+           VALUES ('B3',%s,'seed@demo.test','班前待复位停阀')""",
+        (current,),
+    )

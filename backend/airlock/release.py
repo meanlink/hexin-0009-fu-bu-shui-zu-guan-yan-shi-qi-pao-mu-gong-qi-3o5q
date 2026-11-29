@@ -6,6 +6,12 @@ from fastapi import HTTPException
 from airlock.dispatch import by_code
 from airlock.forecasting import load_at
 from airlock.models import DispatchState
+from airlock.recovery import (
+    circuit_retests,
+    estimate_wait_minutes,
+    evaluate_permit,
+    latest_shutdown,
+)
 from airlock.telemetry import control
 
 
@@ -84,4 +90,50 @@ def opening_card(db, code):
            WHERE h.dispatch_code = %s ORDER BY h.hour""",
         (code,),
     )
-    return {"dispatch": dispatch, "hours": hours}
+    canceled = dispatch["state"] == DispatchState.CANCELED
+    # 已撤销卡授权本身失效，仅留档展示，不再受停阀放行门槛约束。
+    recovery = recovery_brief(db, dispatch["circuit_code"], enforce_gate=not canceled)
+    return {"dispatch": dispatch, "hours": hours, "recovery": recovery}
+
+
+def recovery_brief(db, circuit_code, enforce_gate=False):
+    """班前卡的复位视图：按最近一次实际停阀计时，没记停阀不放行。"""
+    shutdown = latest_shutdown(db, circuit_code)
+    wait_minutes = estimate_wait_minutes(db, circuit_code)
+    retests = circuit_retests(db, circuit_code)
+    if not shutdown:
+        if enforce_gate:
+            raise HTTPException(409, "该回路尚未登记实际停阀，班前卡不予放行；请先登记停阀")
+        return {
+            "circuit_code": circuit_code,
+            "estimated_wait_minutes": wait_minutes,
+            "sample_size": len(retests),
+            "latest_shutdown": None,
+            "permit": None,
+            "releasable": False,
+            "readiness": "no_shutdown",
+            "retests": [],
+        }
+    permit = evaluate_permit(db, shutdown)
+    releasable = bool(permit and permit["status"] == "unused")
+    readiness = (
+        "ready" if releasable
+        else "waiting" if permit is None
+        else permit["status"]
+    )
+    shutdown_retests = [row for row in retests if row["shutdown_id"] == shutdown["id"]]
+    ready_at = (
+        shutdown["stopped_at"] + timedelta(minutes=wait_minutes)
+        if wait_minutes is not None else None
+    )
+    return {
+        "circuit_code": circuit_code,
+        "estimated_wait_minutes": wait_minutes,
+        "sample_size": len(retests),
+        "latest_shutdown": shutdown,
+        "permit": permit,
+        "releasable": releasable,
+        "readiness": readiness,
+        "ready_at": ready_at,
+        "retests": shutdown_retests,
+    }

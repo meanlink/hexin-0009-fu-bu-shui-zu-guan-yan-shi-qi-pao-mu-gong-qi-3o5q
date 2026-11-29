@@ -1,6 +1,7 @@
 @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;600;800&family=IBM+Plex+Mono:wght@400;600&display=swap');
 @import url("./aeration/manifold.css");
 @import url("./aeration/strip.css");
+@import url("./aeration/recovery.css");
 
 :root {
   --ink: oklch(93% .03 132);

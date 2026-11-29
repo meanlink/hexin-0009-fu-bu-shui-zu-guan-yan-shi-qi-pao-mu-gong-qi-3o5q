@@ -16,4 +16,9 @@ export const airApi = {
   publish: code => api(path(code) + "/publish", post()),
   cancel: code => api(path(code) + "/cancel", post()),
   opening: code => api("/opening/" + encodeURIComponent(code)),
+  recovery: code => api("/circuits/" + encodeURIComponent(code) + "/recovery"),
+  shutdowns: circuitCode => api("/shutdowns" + (circuitCode ? "?circuit_code=" + encodeURIComponent(circuitCode) : "")),
+  addShutdown: body => api("/shutdowns", post(body)),
+  addRetest: body => api("/retests", post(body)),
+  confirmReopening: body => api("/reopening", post(body)),
 };
